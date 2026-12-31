@@ -20,7 +20,10 @@ jobs:
           java-version: '21'
 
       - name: 配置 Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0"
 
       - name: 赋予 Gradle 执行权限
         run: chmod +x gradlew
