@@ -282,6 +282,12 @@ button{cursor:pointer;border:0;background:none;color:inherit}
 .segmented button{padding:6px 12px;border-radius:9px;font-size:calc(11.5px * var(--fs-k));font-weight:600;color:var(--text-secondary);min-height:34px}
 .segmented button.active{background:#fff;color:var(--accent);box-shadow:0 2px 6px rgba(20,38,61,.08)}
 .about-note{font-size:calc(11.5px * var(--fs-k));line-height:1.75;color:var(--text-tertiary);padding:6px 4px 0}
+.update-status{font-size:calc(12px * var(--fs-k));line-height:1.6;color:var(--text-secondary);padding:12px 0 4px}
+.update-bar{height:6px;border-radius:99px;background:rgba(30,136,229,.14);overflow:hidden;margin:6px 0 8px}
+.update-bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .22s ease}
+.update-actions{display:flex;gap:8px;align-items:center;min-height:44px}
+.update-actions button{min-height:44px;padding:0 14px;border-radius:10px;font-size:calc(11.5px * var(--fs-k));font-weight:600;color:var(--accent);background:var(--accent-soft)}
+.update-actions button.primary{background:var(--accent);color:#fff}
 
 /* ---------- 弹层 / Toast ---------- */
 .sheet-mask{position:absolute;inset:0;background:rgba(14,28,46,.42);z-index:20;display:none;align-items:flex-end;animation:fade .18s ease}
@@ -497,6 +503,14 @@ button{cursor:pointer;border:0;background:none;color:inherit}
               <div class="settings-row" id="widgetGuideRow"><div class="sr-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg></div><div class="sr-label">添加到桌面首页</div><div class="sr-value">查看步骤 ▸</div></div>
               <div class="settings-row"><div class="sr-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></div><div class="sr-label">锁屏 / 熄屏显示</div><div class="sr-value">随系统小组件同步</div></div>
             </div>
+            <div class="section-label">版本与更新</div>
+            <div class="settings-group" style="padding:4px 16px 14px">
+              <div class="settings-row"><div class="sr-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div><div class="sr-label">自动检查并更新</div><div class="segmented" id="autoUpdateSeg"><button data-au="0">关闭</button><button data-au="1" class="active">开启</button></div></div>
+              <div class="update-status" id="updateStatusText">当前版本 v1.0.1 · 打开 App 自动访问 GitHub 检查更新</div>
+              <div class="update-bar" id="updateBar" style="display:none"><i id="updateBarFill"></i></div>
+              <div class="update-actions"><button id="checkUpdateBtn">立即检查更新</button><button id="installUpdateBtn" class="primary" style="display:none">立即安装</button></div>
+              <div class="about-note">发现新版本会自动下载安装包；因 Android 系统安全限制，安装前需你确认一次系统提示，收藏城市与设置会保留。</div>
+            </div>
             <div class="section-label">关于</div>
             <div class="settings-group" style="padding:14px 16px">
               <div style="font-size:calc(12px * var(--fs-k));font-weight:700;margin-bottom:6px">数据来源：中国天气网</div>
@@ -589,7 +603,7 @@ button{cursor:pointer;border:0;background:none;color:inherit}
         <li><b>天气首页</b>：实况大字温、预警、逐小时、7 天预报、空气与生活建议</li>
         <li><b>城市管理</b>：多城市实时温度、按名称搜索城市编码、增删与默认城市</li>
         <li><b>预警详情</b>：中国天气网发布的预警等级与全文</li>
-        <li><b>设置</b>：摄氏/华氏、刷新频率、桌面小组件添加引导</li>
+        <li><b>设置</b>：标准/大字版、摄氏/华氏、刷新频率、GitHub 自动更新与桌面小组件添加引导</li>
         <li><b>桌面小组件</b>：不打开 App 也能在桌面首页看到天气</li>
       </ul>
     </div>
@@ -11105,6 +11119,7 @@ button{cursor:pointer;border:0;background:none;color:inherit}
     freq:"30 分钟",
     nightDesk:false,
     largeText:true,
+    autoUpdate:true,
     gps:null,
     locating:false
   };
@@ -11477,6 +11492,37 @@ button{cursor:pointer;border:0;background:none;color:inherit}
       state.freq=b.dataset.freq;document.getElementById('freqValue').textContent=state.freq+' ▸';closeSheet();toast('刷新频率已设为 '+state.freq);
     });
   }
+  function simulateUpdateCheck(){
+    const status=document.getElementById('updateStatusText');
+    const bar=document.getElementById('updateBar');
+    const fill=document.getElementById('updateBarFill');
+    const installBtn=document.getElementById('installUpdateBtn');
+    if(!state.autoUpdate){toast('自动检查更新已关闭，可在上方开启');return}
+    status.textContent='正在访问 GitHub 检查更新…';
+    bar.style.display='none';installBtn.style.display='none';
+    setTimeout(()=>{
+      status.textContent='发现新版本 v1.0.2（18.0 MB），正在下载安装包…';
+      bar.style.display='block';
+      let p=0;
+      const timer=setInterval(()=>{
+        p=Math.min(100,p+25);
+        fill.style.width=p+'%';
+        status.textContent='发现新版本 v1.0.2（18.0 MB），正在下载安装包… '+p+'%';
+        if(p>=100){
+          clearInterval(timer);
+          status.textContent='新版本 v1.0.2 已下载完成';
+          installBtn.style.display='inline-block';
+          showSheet('<div class="sheet-title">发现新版本 v1.0.2</div><div class="sheet-sub">来源：GitHub · qingjian-weather</div>'+
+            '<div style="font-size:calc(12.5px * var(--fs-k));line-height:1.8;color:var(--text-secondary)">安装包已下载完成（18.0 MB），点击「立即安装」即可更新。安装时会显示一次系统确认，不会清除收藏城市与设置。</div>'+
+            '<div style="font-size:calc(11.5px * var(--fs-k));line-height:1.75;color:var(--text-tertiary);margin-top:10px">更新内容：支持自动从 GitHub 检查新版本并下载安装；统一本地与云端 APK 签名。</div>'+
+            '<div style="display:flex;gap:10px;margin-top:18px"><button id="laterUpdBtn" style="flex:1;min-height:46px;border-radius:13px;background:var(--surface-subtle);color:var(--text-secondary);font-size:calc(12px * var(--fs-k));font-weight:600">稍后</button>'+
+            '<button id="nowUpdBtn" style="flex:1;min-height:46px;border-radius:13px;background:var(--accent);color:#fff;font-size:calc(12px * var(--fs-k));font-weight:600">立即安装</button></div>');
+          document.getElementById('laterUpdBtn').onclick=()=>{closeSheet();toast('已忽略本次更新提醒')};
+          document.getElementById('nowUpdBtn').onclick=()=>{closeSheet();toast('已调起系统安装器，确认后完成更新')};
+        }
+      },220);
+    },260);
+  }
   function showQuickCity(){
     showSheet('<div class="sheet-title">快速切换城市</div><div class="sheet-sub">数据来自中国天气网实测缓存</div>'+state.cities.map(code=>{
       const d=DATA[code];return '<button class="search-result" data-qcity="'+code+'"><span>'+esc(d.sk.cityname)+' · '+esc(d.sk.weather)+'</span><small>'+tempStr(d.sk.temp)+'° '+(code===state.city?'✓':'')+'</small></button>';
@@ -11534,6 +11580,15 @@ button{cursor:pointer;border:0;background:none;color:inherit}
   document.getElementById('alertBanner').onclick=showAlertSheet;
   document.getElementById('freqRow').onclick=showFreqSheet;
   document.getElementById('widgetGuideRow').onclick=showWidgetGuide;
+  document.getElementById('checkUpdateBtn').onclick=simulateUpdateCheck;
+  document.getElementById('installUpdateBtn').onclick=()=>{simulateUpdateCheck();setTimeout(()=>{const b=document.getElementById('nowUpdBtn');if(b)b.click()},1200)};
+  document.getElementById('autoUpdateSeg').onclick=e=>{
+    const b=e.target.closest('button');if(!b)return;
+    state.autoUpdate=b.dataset.au==='1';
+    document.querySelectorAll('#autoUpdateSeg button').forEach(x=>x.classList.toggle('active',x===b));
+    document.getElementById('updateStatusText').textContent=state.autoUpdate?'当前版本 v1.0.1 · 打开 App 自动访问 GitHub 检查更新':'当前版本 v1.0.1 · 自动更新已关闭，可手动检查';
+    toast(state.autoUpdate?'已开启自动检查更新':'已关闭自动检查更新');
+  };
   document.getElementById('unitSeg').onclick=e=>{const b=e.target.closest('button');if(!b)return;state.unit=b.dataset.unit;document.querySelectorAll('#unitSeg button').forEach(x=>x.classList.toggle('active',x===b));renderWeather();renderCityPage()};
   document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
   document.querySelectorAll('[data-back]').forEach(b=>b.onclick=()=>switchTab(b.dataset.back));
