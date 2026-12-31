@@ -11,6 +11,7 @@
 | GPS 定位与天气推荐 | 系统 `LocationManager` 单次定位（GPS → 网络 → 最近有效位置，12 秒超时，不依赖 Google Play 服务）；离线 `assets/city_coords.json` 含 3240 个中国天气网城市坐标，WGS-84 → GCJ-02 转换 + Haversine 最近气象站匹配；按温度、天气现象、风力、AQI、预警与未来 6 小时降水生成穿衣 / 出行 / 空气建议 |
 | 标准 / 大字版字号 | 设置 → 显示与刷新 → 字号大小；默认大字版，App 界面与桌面小组件即时同步，无需重启或重新添加小组件 |
 | 左右滑动切换城市 | 首页左滑 / 右滑切换已收藏城市，天空渐变与全部卡片整页跟随；底部圆点、页码与 44dp 左右箭头方便长辈点按；选中城市与桌面小组件同步 |
+| GitHub 自动更新 | 每次打开 App 访问 `releases/latest` 检查新版本，发现后自动下载 APK 并弹出安装确认；设置页可关闭自动更新或手动检查，收藏城市与设置保留 |
 | 温度单位与刷新频率 | 摄氏 / 华氏切换，15 分钟 / 30 分钟 / 1 小时 / 仅手动 |
 
 ## 技术栈
@@ -29,7 +30,8 @@
 gradlew.bat assembleDebug testDebugUnitTest
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`；仓库 `release/` 目录也保留了一份最新可安装 APK。
+产物：`app/build/outputs/apk/debug/app-debug.apk`；仓库 `release/qingjian-weather-debug.apk` 与 GitHub Release 附件均提供最新可安装 APK。
+工程内置 `app/keystore/debug.keystore`，使本地编译与 GitHub Actions 构建使用同一调试签名，更新安装不会被系统判定为签名冲突。
 
 也可直接用 Android Studio 打开本目录运行到模拟器或真机。
 
@@ -76,8 +78,11 @@ Sec-Fetch-User: ?1
 python scripts/update_github.py "本次更新说明"
 ```
 
-脚本会自动：同步最新 `app-debug.apk` 到 `release/` → `git add -A` → `git commit` → `git push`。
-推送后 GitHub Actions 会自动编译 APK 并运行单元测试，可在 Actions 页面下载最新构建产物。
+脚本会自动：递增 `versionCode` / `versionName` → 编译 APK 并运行单元测试 → 同步到 `release/qingjian-weather-debug.apk` → `git add -A` → `commit` → `push` → 创建对应 `vX.Y.Z` Release 并上传 APK。
+用户打开 App 时即可自动发现新版本、下载并提示安装。若只想同步代码而不发新版，加 `--no-bump`：
+`python scripts/update_github.py "说明" --no-bump`。
+
+推送后 GitHub Actions 也会自动编译 APK 并运行单元测试，可在 Actions 页面下载最新构建产物。
 
 手动方式等价命令：
 
@@ -85,6 +90,7 @@ python scripts/update_github.py "本次更新说明"
 git add -A
 git commit -m "本次更新说明"
 git push
+gh release create vX.Y.Z release/qingjian-weather-debug.apk --title "晴见天气 vX.Y.Z" --notes "更新说明"
 ```
 
 ## 隐私与数据

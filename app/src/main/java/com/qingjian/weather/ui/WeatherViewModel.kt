@@ -10,13 +10,20 @@ import com.qingjian.weather.data.WeatherSnapshot
 import com.qingjian.weather.location.CityLocator
 import com.qingjian.weather.location.GpsLocator
 import com.qingjian.weather.location.LocatedCity
+import com.qingjian.weather.update.AppUpdater
+import com.qingjian.weather.update.UpdateInfo
 import com.qingjian.weather.widget.WeatherRefreshWorker
 import com.qingjian.weather.widget.WeatherWidgetProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+enum class UpdateStatus { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, ERROR }
 
 data class WeatherUiState(
     val cached: Map<String, WeatherSnapshot> = emptyMap(),
@@ -36,6 +43,13 @@ data class WeatherUiState(
     val autoLocate: Boolean = true,
     val largeText: Boolean = true,
     val requestLocationPermission: Boolean = false,
+    val autoUpdate: Boolean = true,
+    val currentVersion: String = "1.0.0",
+    val updateStatus: UpdateStatus = UpdateStatus.IDLE,
+    val updateInfo: UpdateInfo? = null,
+    val updateProgress: Int = 0,
+    val updateMessage: String? = null,
+    val requestInstallPermission: Boolean = false,
 ) {
     val current: WeatherSnapshot? get() = cached[selectedCityId]
     val locatedSnapshot: WeatherSnapshot? get() = locatedCity?.let { cached[it.cityId] }
@@ -46,6 +60,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private val repository = WeatherRepository()
     private val gpsLocator = GpsLocator(application)
     private val cityLocator = CityLocator(application)
+    private var downloadedApk: File? = null
 
     private val _uiState = MutableStateFlow(
         WeatherUiState(
@@ -57,6 +72,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             locatedCity = cache.locatedCity,
             autoLocate = cache.autoLocate,
             largeText = cache.largeText,
+            autoUpdate = cache.autoUpdate,
+            currentVersion = AppUpdater.currentVersion(application),
         )
     )
     val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
@@ -72,6 +89,119 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         if (cache.autoLocate && gpsLocator.hasPermission() && stale) {
             locate()
         }
+        // 每次打开 App 自动访问 GitHub 检查是否有新版本，发现后自动下载安装包
+        checkForUpdate()
+    }
+
+    /** 检查 GitHub 最新 Release；manual=true 时忽略节流、忽略「稍后」记录 */
+    fun checkForUpdate(manual: Boolean = false) = viewModelScope.launch {
+        if (!manual && !cache.autoUpdate) return@launch
+        val now = System.currentTimeMillis()
+        if (!manual && now - cache.lastUpdateCheckAt < 5 * 60_000L) return@launch
+        _uiState.update { it.copy(updateStatus = UpdateStatus.CHECKING, updateMessage = null) }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { AppUpdater.check(getApplication()) }
+        }
+        result.onSuccess { info ->
+            cache.lastUpdateCheckAt = System.currentTimeMillis()
+            if (info == null) {
+                _uiState.update {
+                    it.copy(
+                        updateStatus = UpdateStatus.UP_TO_DATE,
+                        updateInfo = null,
+                        updateMessage = "当前已是最新版本 v${it.currentVersion}",
+                    )
+                }
+            } else if (!manual && info.version == cache.dismissedVersion) {
+                _uiState.update { it.copy(updateStatus = UpdateStatus.IDLE, updateInfo = null) }
+            } else {
+                cache.dismissedVersion = null
+                _uiState.update {
+                    it.copy(
+                        updateStatus = UpdateStatus.AVAILABLE,
+                        updateInfo = info,
+                        updateMessage = "发现新版本 v${info.version}",
+                    )
+                }
+                if (cache.autoUpdate) downloadUpdate(info)
+            }
+        }.onFailure { e ->
+            _uiState.update {
+                it.copy(
+                    updateStatus = UpdateStatus.ERROR,
+                    updateMessage = e.message ?: "检查更新失败，请稍后重试",
+                )
+            }
+        }
+    }
+
+    /** 下载新版本 APK；完成后由界面弹出安装确认 */
+    fun downloadUpdate(info: UpdateInfo? = _uiState.value.updateInfo) {
+        if (info == null) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(updateStatus = UpdateStatus.DOWNLOADING, updateInfo = info, updateProgress = 0, updateMessage = null)
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    AppUpdater.download(getApplication(), info) { percent ->
+                        launch(Dispatchers.Main) {
+                            _uiState.update { s -> s.copy(updateProgress = percent) }
+                        }
+                    }
+                }
+            }
+            result.onSuccess { file ->
+                downloadedApk = file
+                _uiState.update {
+                    it.copy(
+                        updateStatus = UpdateStatus.READY,
+                        updateInfo = info,
+                        updateProgress = 100,
+                        updateMessage = "新版本 v${info.version} 已下载完成",
+                    )
+                }
+            }.onFailure { e ->
+                _uiState.update {
+                    it.copy(
+                        updateStatus = UpdateStatus.ERROR,
+                        updateMessage = e.message ?: "下载失败，请检查网络后重试",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 调起系统安装器；Android 8+ 需先允许「安装未知应用」 */
+    fun installUpdate() {
+        val apk = downloadedApk
+        val context = getApplication<android.app.Application>()
+        if (apk == null || !apk.exists()) {
+            downloadUpdate()
+            return
+        }
+        if (!AppUpdater.canInstall(context)) {
+            _uiState.update { it.copy(requestInstallPermission = true) }
+            return
+        }
+        runCatching { AppUpdater.install(context, apk) }.onFailure {
+            _uiState.update { it.copy(updateStatus = UpdateStatus.ERROR, updateMessage = "无法打开系统安装器，请重试") }
+        }
+    }
+
+    fun consumeInstallPermissionRequest() = _uiState.update { it.copy(requestInstallPermission = false) }
+
+    /** 用户点「稍后」：记住该版本，本次会话不再自动弹窗 */
+    fun dismissUpdate() {
+        val version = _uiState.value.updateInfo?.version
+        if (version != null) cache.dismissedVersion = version
+        _uiState.update { it.copy(updateStatus = UpdateStatus.IDLE, updateInfo = null) }
+    }
+
+    fun setAutoUpdate(enabled: Boolean) {
+        cache.autoUpdate = enabled
+        _uiState.update { it.copy(autoUpdate = enabled) }
+        if (enabled) checkForUpdate(manual = true)
     }
 
     fun refresh() = viewModelScope.launch {

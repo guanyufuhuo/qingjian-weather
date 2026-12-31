@@ -20,7 +20,8 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# 签名密钥，切勿提交
+# 签名密钥（仅公开调试签名入库，保证本地与 CI 自动更新签名一致）
 *.keystore
 *.jks
 keystore.properties
+!app/keystore/debug.keystore

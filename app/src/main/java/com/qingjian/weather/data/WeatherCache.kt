@@ -49,6 +49,23 @@ class WeatherCache(context: Context) {
         get() = prefs.getBoolean(KEY_LARGE_TEXT, true)
         set(value) = prefs.edit().putBoolean(KEY_LARGE_TEXT, value).apply()
 
+    /** 打开 App 时自动从 GitHub 检查更新并下载新安装包 */
+    var autoUpdate: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+
+    /** 上次成功检查 GitHub 的时间戳，用于 5 分钟节流 */
+    var lastUpdateCheckAt: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
+
+    /** 用户选择「稍后」的版本，避免每次启动反复弹窗 */
+    var dismissedVersion: String?
+        get() = prefs.getString(KEY_DISMISSED_VERSION, null)
+        set(value) = prefs.edit().apply {
+            if (value == null) remove(KEY_DISMISSED_VERSION) else putString(KEY_DISMISSED_VERSION, value)
+        }.apply()
+
     var locatedCity: LocatedCity?
         get() = prefs.getString(KEY_LOCATED_CITY, null)?.let {
             runCatching { gson.fromJson(it, LocatedCity::class.java) }.getOrNull()
@@ -73,5 +90,8 @@ class WeatherCache(context: Context) {
         private const val KEY_AUTO_LOCATE = "auto_locate"
         private const val KEY_LARGE_TEXT = "large_text"
         private const val KEY_LOCATED_CITY = "located_city"
+        private const val KEY_AUTO_UPDATE = "auto_update"
+        private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
+        private const val KEY_DISMISSED_VERSION = "dismissed_version"
     }
 }

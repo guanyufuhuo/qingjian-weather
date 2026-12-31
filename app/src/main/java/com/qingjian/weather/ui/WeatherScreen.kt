@@ -112,6 +112,8 @@ import com.qingjian.weather.data.WeatherSnapshot
 import com.qingjian.weather.data.aqiLevel
 import com.qingjian.weather.data.buildWeatherAdvice
 import com.qingjian.weather.location.LocatedCity
+import com.qingjian.weather.update.AppUpdater
+import com.qingjian.weather.update.UpdateInfo
 import kotlin.math.max
 import kotlin.math.min
 
@@ -144,6 +146,16 @@ fun WeatherScreen(vm: WeatherViewModel = viewModel()) {
             permissionLauncher.launch(
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
             )
+        }
+    }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { vm.installUpdate() }
+    LaunchedEffect(state.requestInstallPermission) {
+        if (state.requestInstallPermission) {
+            vm.consumeInstallPermissionRequest()
+            installPermissionLauncher.launch(AppUpdater.installPermissionIntent(context))
         }
     }
 
@@ -236,11 +248,22 @@ fun WeatherScreen(vm: WeatherViewModel = viewModel()) {
                     largeText = state.largeText,
                     locatedCity = state.locatedCity,
                     locating = state.locating,
+                    autoUpdate = state.autoUpdate,
+                    currentVersion = state.currentVersion,
+                    updateStatus = state.updateStatus,
+                    updateInfo = state.updateInfo,
+                    updateProgress = state.updateProgress,
+                    updateMessage = state.updateMessage,
                     onLargeTextChange = vm::setLargeText,
                     onUnitChange = vm::setUseFahrenheit,
                     onRefreshChange = vm::setRefreshMinutes,
                     onAutoLocateChange = vm::setAutoLocate,
                     onLocate = vm::requestLocate,
+                    onAutoUpdateChange = vm::setAutoUpdate,
+                    onCheckUpdate = { vm.checkForUpdate(manual = true) },
+                    onDownloadUpdate = { vm.downloadUpdate() },
+                    onInstallUpdate = vm::installUpdate,
+                    onDismissUpdate = vm::dismissUpdate,
                     onWidgetGuide = { widgetGuide = true },
                     onBack = { tab = Tab.WEATHER },
                 )
@@ -288,6 +311,51 @@ fun WeatherScreen(vm: WeatherViewModel = viewModel()) {
                 )
             },
             confirmButton = { TextButton(onClick = { widgetGuide = false }) { Text("知道了") } },
+        )
+    }
+
+    val readyInfo = state.updateInfo
+    if (state.updateStatus == UpdateStatus.READY && readyInfo != null) {
+        val info = readyInfo
+        AlertDialog(
+            onDismissRequest = vm::dismissUpdate,
+            title = {
+                Text(
+                    "发现新版本 v${info.version}",
+                    fontSize = 16.textSp(),
+                    fontWeight = FontWeight.Bold,
+                    color = WeatherTokens.TextPrimary,
+                )
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "安装包已下载完成（${AppUpdater.formatSize(info.sizeBytes)}），点击「立即安装」即可更新。安装时会显示一次系统确认，不会清除你的收藏城市与设置。",
+                        fontSize = 13.textSp(),
+                        lineHeight = 21.textSp(),
+                        color = WeatherTokens.TextSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        info.notes.take(260),
+                        fontSize = 11.5.textSp(),
+                        lineHeight = 19.textSp(),
+                        color = WeatherTokens.TextTertiary,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = vm::installUpdate,
+                    modifier = Modifier.height(44.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = WeatherTokens.Accent),
+                ) { Text("立即安装", fontSize = 13.textSp()) }
+            },
+            dismissButton = {
+                TextButton(onClick = vm::dismissUpdate, modifier = Modifier.height(44.dp)) {
+                    Text("稍后", fontSize = 13.textSp(), color = WeatherTokens.TextTertiary)
+                }
+            },
         )
     }
     }
@@ -1180,11 +1248,22 @@ private fun SettingsPage(
     largeText: Boolean,
     locatedCity: LocatedCity?,
     locating: Boolean,
+    autoUpdate: Boolean,
+    currentVersion: String,
+    updateStatus: UpdateStatus,
+    updateInfo: UpdateInfo?,
+    updateProgress: Int,
+    updateMessage: String?,
     onLargeTextChange: (Boolean) -> Unit,
     onUnitChange: (Boolean) -> Unit,
     onRefreshChange: (Int) -> Unit,
     onAutoLocateChange: (Boolean) -> Unit,
     onLocate: () -> Unit,
+    onAutoUpdateChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onDismissUpdate: () -> Unit,
     onWidgetGuide: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -1291,10 +1370,83 @@ private fun SettingsPage(
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
+        Text("版本与更新", fontSize = 11.5.textSp(), fontWeight = FontWeight.Bold, color = WeatherTokens.TextTertiary)
+        Spacer(Modifier.height(8.dp))
+        GlassCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("自动检查并更新", fontSize = 13.textSp(), fontWeight = FontWeight.SemiBold)
+                    Text("打开 App 时访问 GitHub 检查新版本", fontSize = 10.5.textSp(), color = WeatherTokens.TextTertiary, modifier = Modifier.padding(top = 2.dp))
+                }
+                Switch(
+                    checked = autoUpdate,
+                    onCheckedChange = onAutoUpdateChange,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = WeatherTokens.Accent),
+                )
+            }
+            HorizontalDivider(color = Color(0x12000000))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when (updateStatus) {
+                    UpdateStatus.CHECKING -> "正在访问 GitHub 检查更新…"
+                    UpdateStatus.DOWNLOADING -> "正在下载 v${updateInfo?.version ?: ""} · $updateProgress%"
+                    UpdateStatus.READY -> "新版本 v${updateInfo?.version ?: ""} 已下载完成"
+                    UpdateStatus.AVAILABLE -> "发现新版本 v${updateInfo?.version ?: ""}（${AppUpdater.formatSize(updateInfo?.sizeBytes ?: 0)}）"
+                    UpdateStatus.UP_TO_DATE -> updateMessage ?: "当前已是最新版本"
+                    UpdateStatus.ERROR -> updateMessage ?: "检查更新失败"
+                    UpdateStatus.IDLE -> "当前版本 v$currentVersion"
+                },
+                fontSize = 12.textSp(),
+                lineHeight = 19.textSp(),
+                color = if (updateStatus == UpdateStatus.ERROR) WeatherTokens.Warn else WeatherTokens.TextSecondary,
+            )
+            if (updateStatus == UpdateStatus.CHECKING || updateStatus == UpdateStatus.DOWNLOADING) {
+                Spacer(Modifier.height(8.dp))
+                if (updateStatus == UpdateStatus.DOWNLOADING) {
+                    LinearProgressIndicator(
+                        progress = { updateProgress / 100f },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = WeatherTokens.Accent,
+                        trackColor = Color(0x1A1E88E5),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = WeatherTokens.Accent,
+                        trackColor = Color(0x1A1E88E5),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onCheckUpdate, modifier = Modifier.height(44.dp)) {
+                    Text(if (updateStatus == UpdateStatus.CHECKING) "检查中…" else "立即检查", fontSize = 11.5.textSp(), color = WeatherTokens.Accent)
+                }
+                when (updateStatus) {
+                    UpdateStatus.AVAILABLE -> TextButton(onClick = onDownloadUpdate, modifier = Modifier.height(44.dp)) {
+                        Text("下载更新", fontSize = 11.5.textSp(), color = WeatherTokens.Accent)
+                    }
+                    UpdateStatus.READY -> TextButton(onClick = onInstallUpdate, modifier = Modifier.height(44.dp)) {
+                        Text("立即安装", fontSize = 11.5.textSp(), color = WeatherTokens.Accent)
+                    }
+                    UpdateStatus.ERROR -> TextButton(onClick = onDownloadUpdate, modifier = Modifier.height(44.dp)) {
+                        Text("重新下载", fontSize = 11.5.textSp(), color = WeatherTokens.Accent)
+                    }
+                    else -> {}
+                }
+            }
+            Text(
+                "发现新版本会自动下载安装包；因 Android 系统安全限制，安装前需你确认一次系统提示，收藏城市与设置会保留。",
+                fontSize = 11.5.textSp(),
+                lineHeight = 18.textSp(),
+                color = WeatherTokens.TextTertiary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         Text("关于", fontSize = 11.5.textSp(), fontWeight = FontWeight.Bold, color = WeatherTokens.TextTertiary)
         Spacer(Modifier.height(8.dp))
         GlassCard {
-            Text("晴见天气 1.0.0", fontSize = 13.textSp(), fontWeight = FontWeight.Bold)
+            Text("晴见天气 v$currentVersion", fontSize = 13.textSp(), fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(
                 "数据来源：中国天气网（weather.com.cn）公开数据接口，包含实况观测、逐小时预报、15 天预报与气象预警。\n可在「显示与刷新」切换标准字号或大字版，桌面小组件同步生效；字号仍跟随系统「显示 → 字体大小」缩放。",
