@@ -93,11 +93,9 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         checkForUpdate()
     }
 
-    /** 检查 GitHub 最新 Release；manual=true 时忽略节流、忽略「稍后」记录 */
+    /** 每次打开 App 都检查 GitHub 最新 Release；manual=true 时忽略「稍后」记录 */
     fun checkForUpdate(manual: Boolean = false) = viewModelScope.launch {
         if (!manual && !cache.autoUpdate) return@launch
-        val now = System.currentTimeMillis()
-        if (!manual && now - cache.lastUpdateCheckAt < 5 * 60_000L) return@launch
         _uiState.update { it.copy(updateStatus = UpdateStatus.CHECKING, updateMessage = null) }
         val result = withContext(Dispatchers.IO) {
             runCatching { AppUpdater.check(getApplication()) }
