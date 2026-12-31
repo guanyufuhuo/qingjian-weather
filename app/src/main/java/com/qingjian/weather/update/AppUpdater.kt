@@ -82,7 +82,7 @@ object AppUpdater {
             it.name.endsWith(".apk", ignoreCase = true) && it.browserDownloadUrl.isNotBlank()
         } ?: throw IllegalStateException("最新版本尚未附带 APK 安装包")
         return UpdateInfo(
-            version = version,
+            version = version.trimStart('v', 'V'),
             assetName = asset.name,
             sizeBytes = asset.size,
             downloadUrl = asset.browserDownloadUrl,

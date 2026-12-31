@@ -42,7 +42,7 @@ class AppUpdaterTest {
         """.trimIndent()
         val info = AppUpdater.parseRelease(json, "1.0.0")
         assertNotNull(info)
-        assertEquals("v1.0.1", info!!.version)
+        assertEquals("1.0.1", info!!.version)
         assertEquals(18900590L, info.sizeBytes)
         assertEquals("https://github.com/example/apk", info.downloadUrl)
         assertEquals("支持自动检查更新", info.notes)
